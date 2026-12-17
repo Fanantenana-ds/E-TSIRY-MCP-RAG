@@ -69,3 +69,105 @@ Les tests couvrent la recherche documentaire, le serveur MCP en sous-processus, 
 Le prototype comprend trois écrans web, un corpus cité, un serveur MCP autonome à deux domaines et un routage traçable. Le traitement est borné en temps et en nombre d’appels. Les réponses d’outils et les passages sont traités comme des données.
 
 Les montants sont estimés en ariary à partir de données synthétiques. Les frais annexes, la conversion monétaire, la production de PDF et l’évaluation sur dix questions restent des extensions. La pertinence des reformulations dépend du mode de recherche et la qualité de la synthèse dépend du modèle configuré.
+
+## README du livrable technique
+
+### Instructions de lancement
+
+1. Installer Python 3.11+, Node.js 20+ et un fournisseur LLM compatible avec les appels d’outils.
+2. Depuis la racine du dépôt :
+
+```powershell
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+3. Renseigner au minimum `TAHIRY_API_KEY` et `TAHIRY_MODEL` dans `.env`.
+4. Construire ou actualiser l’index documentaire :
+
+```powershell
+.\venv\Scripts\python.exe -m backend.app.rag.ingestion
+```
+
+5. Démarrer l’API :
+
+```powershell
+.\venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --port 8000
+```
+
+6. Dans un second terminal, démarrer l’interface :
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Ouvrir [http://localhost:5173](http://localhost:5173). La documentation API est disponible sur [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+
+### Architecture RAG + MCP + orchestration
+
+```text
+Interface React
+      |
+      v
+API FastAPI (chat SSE, documents, inventaire, authentification)
+      |
+      v
+Orchestrateur Tahiry AI
+   |                  |
+   v                  v
+RAG                  Client MCP stdio
+   |                  |
+Corpus -> extraction  Serveur MCP Tahiry
+-> chunks -> index    |-- lecture inventaire SQLite
+-> retrieval          |-- calcul de commande
+   |                  |
+   +------ réponse sourcée et traçable ------+
+```
+
+Le routage sélectionne RAG pour les procédures, MCP pour les données ou calculs dynamiques, et les deux pour une décision d’achat complète. Les réponses sont diffusées avec `POST /api/chat/stream`.
+
+### Choix techniques et justifications
+
+- **FastAPI** : API asynchrone, validation Pydantic et documentation OpenAPI immédiate.
+- **React + TypeScript** : interface réactive, typage des événements SSE et composants séparés.
+- **RAG hybride** : recherche sémantique lorsque Voyage est disponible, complétée par une recherche lexicale robuste hors ligne.
+- **ChromaDB avec fallback JSON** : stockage vectoriel persistant adapté au prototype ; le fallback garantit le démarrage sans dépendance externe.
+- **MCP en stdio** : serveur local indépendant, facile à tester et à présenter ; les outils sont découverts dynamiquement par l’agent.
+- **SQLite** : inventaire léger, local et transactionnel, suffisant pour les données synthétiques du test.
+- **SSE** : affichage en temps réel des étapes et fragments de réponse sans ajouter de broker de messages.
+
+### Objectifs atteints
+
+- Corpus multi-format importable et indexable.
+- Réponses RAG avec citations et refus d’hallucination.
+- Serveur MCP développé dans le dépôt et connecté à l’agent.
+- Lecture d’inventaire et calcul d’achat via outils MCP.
+- Routage RAG, MCP et hybride traçable.
+- Streaming, historique de conversations, authentification et interface de démonstration.
+- Import contrôlé de produits CSV/XLS/XLSX vers l’inventaire avec validation humaine.
+- Tests MCP, backend et compilation frontend disponibles.
+
+### Objectifs non atteints ou partiels
+
+- L’outil MCP reste centré sur l’inventaire et le calcul ; un troisième domaine externe n’a pas été ajouté dans le délai.
+- L’évaluation automatisée complète sur 8 à 10 questions peut être enrichie avec davantage de scénarios métier.
+- Les données de démonstration ne représentent pas un ERP de production.
+
+### Limites connues
+
+- La qualité finale dépend du modèle LLM et de la disponibilité des clés API.
+- Les PDF scannés nécessitent un OCR préalable.
+- Les montants sont synthétiques et exprimés en ariary.
+- Le mode Voyage applique des quotas RPM/TPM et peut interrompre une indexation longue pour reprendre plus tard.
+- L’authentification et l’inventaire sont adaptés à une démonstration locale, pas à un déploiement public sans durcissement complémentaire.
+
+### Pistes d’amélioration
+
+- Ajouter un outil MCP externe de recherche fournisseur ou de taux de change.
+- Ajouter une base PostgreSQL avec pgvector pour un déploiement multi-utilisateur.
+- Mettre en place une évaluation automatique avec précision des citations et temps de réponse.
+- Ajouter OCR, antivirus de fichiers, rôles utilisateurs et journal d’audit persistant.
+- Ajouter une file de tâches pour les indexations volumineuses et des notifications de progression.

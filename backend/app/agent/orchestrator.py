@@ -25,16 +25,23 @@ NO_EVIDENCE = (
     "Je n’ai pas obtenu de données d’inventaire, de calcul ou de passage documentaire "
     "suffisant pour confirmer la réponse. Précisez la référence du produit ou la règle recherchée."
 )
-GREETING_RE = re.compile(r"^(bonjour|bonsoir|salut|hello|coucou|merci|merci beaucoup)[!,.\s]*$", re.I)
+GREETING_RE = re.compile(r"^(bonjour|bonjout|bonjou|bonsoir|bonsoi|salut|slt|slut|bjr|hello|helo|coucou|coucouu|cc|merci|merci beaucoup)[!,.\s]*$", re.I)
 GREETING = "Bonjour ! Je suis Tahiry AI, votre assistant d’approvisionnement. Je peux consulter les documents indexés, vérifier le stock et préparer une recommandation d’achat. Que souhaitez-vous analyser ?"
+OPERATIONAL_RE = re.compile(r"\b(stock|inventaire|produit|réappro|reappro|achat|budget|prix|seuil|document|fichier|règle|regle|commande|ssd|souris|câble|cable|écran|ecran)\b", re.I)
+
+async def stream_short_text(text: str, emit: Emit) -> None:
+    """Diffuse une réponse courte par fragments pour conserver l’effet streaming."""
+    for fragment in re.findall(r"\S+\s*", text):
+        await emit("delta", {"text": fragment})
+        await asyncio.sleep(0.045)
 
 
 async def ask(question: str, emit: Emit | None = None) -> dict:
     if GREETING_RE.fullmatch(question.strip()):
         if emit:
             await emit("stage", {"label": "Préparation de l’assistant"})
-            await emit("delta", {"text": GREETING})
-        return {"answer": GREETING, "sources": [], "route": "CONVERSATION", "calls": [], "calculation": None}
+            await stream_short_text(GREETING, emit)
+        return {"answer": GREETING, "sources": [], "route": "AUCUN", "calls": [], "calculation": None}
     key, model, base_url = model_settings()
     index = await asyncio.to_thread(load_index)
     async with AsyncOpenAI(api_key=key, base_url=base_url, timeout=20, max_retries=0) as llm:
@@ -80,6 +87,7 @@ async def answer(question, model, llm, session, index, emit: Emit | None = None)
     calculation = None
     response_text = "La limite d’appels d’outils a été atteinte. Reformulez la demande."
     rag_error = None
+    direct_response = False
     for _ in range(MAX_ROUNDS):
         try:
             completion = await llm.chat.completions.create(
@@ -91,7 +99,12 @@ async def answer(question, model, llm, session, index, emit: Emit | None = None)
                 raise
             message = ChatCompletionMessage(role="assistant")
         if not message.tool_calls and not calls:
-            # Le document peut être disponible même si le modèle ne choisit aucun outil.
+            # Une question générale peut recevoir une réponse directe. Les demandes
+            # métier sont, elles, orientées vers la recherche documentaire.
+            if message.content and not OPERATIONAL_RE.search(question):
+                response_text = message.content
+                direct_response = True
+                break
             message = ChatCompletionMessage.model_validate({
                 "role": "assistant",
                 "tool_calls": [{
@@ -143,7 +156,7 @@ async def answer(question, model, llm, session, index, emit: Emit | None = None)
             messages.append({"role": "tool", "tool_call_id": call.id,
                              "content": json.dumps(result, ensure_ascii=False)})
 
-    if not evidence:
+    if not evidence and not direct_response:
         response_text = rag_error or NO_EVIDENCE
     elif emit:
         response_text = await stream_synthesis(question, model, llm, evidence, emit)
