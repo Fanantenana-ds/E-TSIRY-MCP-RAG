@@ -1,6 +1,7 @@
 """Exécution bornée des appels d’outils proposés par le modèle."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import json
 import logging
 import re
@@ -12,23 +13,50 @@ from openai import AsyncOpenAI
 from ..config import model_settings
 from ..mcp_client.client import open_tools
 from ..rag.vector_store import load_index
-from .prompts import SYSTEM_PROMPT
+from .prompts import SYNTHESIS_PROMPT, SYSTEM_PROMPT
 from .router import RAG_NAME, RAG_SCHEMA, dispatch, route_from_calls
 
 LOGGER = logging.getLogger(__name__)
 MAX_ROUNDS = 6
 MAX_CALLS = 8
+Emit = Callable[[str, dict], Awaitable[None]]
+NO_EVIDENCE = (
+    "Je n’ai pas obtenu de données d’inventaire, de calcul ou de passage documentaire "
+    "suffisant pour confirmer la réponse. Précisez la référence du produit ou la règle recherchée."
+)
 
 
-async def ask(question: str) -> dict:
+async def ask(question: str, emit: Emit | None = None) -> dict:
     key, model, base_url = model_settings()
     index = await asyncio.to_thread(load_index)
     async with AsyncOpenAI(api_key=key, base_url=base_url, timeout=20, max_retries=0) as llm:
         async with open_tools() as session:
-            return await answer(question, model, llm, session, index)
+            return await answer(question, model, llm, session, index, emit)
 
 
-async def answer(question, model, llm, session, index) -> dict:
+async def stream_synthesis(question, model, llm, evidence, emit: Emit) -> str:
+    await emit("stage", {"label": "Rédaction de la réponse"})
+    stream = await llm.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": SYNTHESIS_PROMPT},
+            {"role": "user", "content": json.dumps(
+                {"question": question, "preuves": evidence}, ensure_ascii=False,
+            )},
+        ],
+        stream=True,
+    )
+    chunks = []
+    async with stream:
+        async for chunk in stream:
+            text = chunk.choices[0].delta.content if chunk.choices else None
+            if text:
+                chunks.append(text)
+                await emit("delta", {"text": text})
+    return "".join(chunks)
+
+
+async def answer(question, model, llm, session, index, emit: Emit | None = None) -> dict:
     tools = (await session.list_tools()).tools
     names = {tool.name for tool in tools}
     schemas = [RAG_SCHEMA] + [
@@ -40,10 +68,13 @@ async def answer(question, model, llm, session, index) -> dict:
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": question}]
     calls = []
     sources = {}
+    evidence = []
     calculation = None
     response_text = "La limite d’appels d’outils a été atteinte. Reformulez la demande."
-    for _ in range(MAX_ROUNDS):
-        completion = await llm.chat.completions.create(model=model, messages=messages, tools=schemas)
+    for turn in range(MAX_ROUNDS):
+        completion = await llm.chat.completions.create(
+            model=model, messages=messages, tools=schemas, tool_choice="required" if turn == 0 else "auto",
+        )
         message = completion.choices[0].message
         if not message.tool_calls:
             response_text = message.content or "Le modèle n’a pas renvoyé de réponse exploitable."
@@ -53,6 +84,10 @@ async def answer(question, model, llm, session, index) -> dict:
         messages.append(message.model_dump(include={"role", "content", "tool_calls"}, exclude_none=True))
         for call in message.tool_calls:
             name = call.function.name
+            channel = "RAG" if name == RAG_NAME else "MCP"
+            step = len(calls)
+            if emit:
+                await emit("tool_started", {"index": step, "tool": name, "channel": channel})
             started = perf_counter()
             arguments = {}
             try:
@@ -66,17 +101,29 @@ async def answer(question, model, llm, session, index) -> dict:
                 result = {"error": "Appel indisponible ou paramètres invalides."}
             passages = result.get("passages", [])
             sources.update({passage["id"]: passage for passage in passages})
+            if not result.get("error") and (name != RAG_NAME or passages):
+                evidence.append({"outil": name, "résultat": result})
             if name == "calculate_order" and not result.get("error") and "units_to_buy" in result:
                 calculation = result
-            calls.append({
+            record = {
                 "tool": name,
-                "channel": "RAG" if name == RAG_NAME else "MCP",
+                "channel": channel,
                 "status": "error" if result.get("error") else "success",
                 "duration_ms": round((perf_counter() - started) * 1000),
                 "passage_ids": [passage["id"] for passage in passages],
-            })
+            }
+            calls.append(record)
+            if emit:
+                await emit("tool_completed", {"index": step, "call": record})
             messages.append({"role": "tool", "tool_call_id": call.id,
                              "content": json.dumps(result, ensure_ascii=False)})
+
+    if not evidence:
+        response_text = NO_EVIDENCE
+    elif emit:
+        response_text = await stream_synthesis(question, model, llm, evidence, emit)
+        if not response_text.strip():
+            response_text = "Le modèle n’a pas renvoyé de réponse exploitable."
 
     cited = set(re.findall(r"\[([a-z0-9_-]+)\]", response_text))
     response_text = re.sub(
