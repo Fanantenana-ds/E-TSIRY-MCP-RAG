@@ -25,9 +25,16 @@ NO_EVIDENCE = (
     "Je n’ai pas obtenu de données d’inventaire, de calcul ou de passage documentaire "
     "suffisant pour confirmer la réponse. Précisez la référence du produit ou la règle recherchée."
 )
+GREETING_RE = re.compile(r"^(bonjour|bonsoir|salut|hello|coucou|merci|merci beaucoup)[!,.\s]*$", re.I)
+GREETING = "Bonjour ! Je suis Tahiry AI, votre assistant d’approvisionnement. Je peux consulter les documents indexés, vérifier le stock et préparer une recommandation d’achat. Que souhaitez-vous analyser ?"
 
 
 async def ask(question: str, emit: Emit | None = None) -> dict:
+    if GREETING_RE.fullmatch(question.strip()):
+        if emit:
+            await emit("stage", {"label": "Préparation de l’assistant"})
+            await emit("delta", {"text": GREETING})
+        return {"answer": GREETING, "sources": [], "route": "CONVERSATION", "calls": [], "calculation": None}
     key, model, base_url = model_settings()
     index = await asyncio.to_thread(load_index)
     async with AsyncOpenAI(api_key=key, base_url=base_url, timeout=20, max_retries=0) as llm:
@@ -116,7 +123,7 @@ async def answer(question, model, llm, session, index, emit: Emit | None = None)
                 LOGGER.info("Échec de l’appel de l’outil %s", name, exc_info=True)
                 result = {"error": "Appel indisponible ou paramètres invalides."}
                 if name == RAG_NAME and isinstance(error, ValueError):
-                    rag_error = str(error)
+                    rag_error = "Je ne trouve pas d’information correspondant à cette demande dans les documents disponibles."
             passages = result.get("passages", [])
             sources.update({passage["id"]: passage for passage in passages})
             if not result.get("error") and (name != RAG_NAME or passages):

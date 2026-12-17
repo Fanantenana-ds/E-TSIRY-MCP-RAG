@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Markdown from "react-markdown";
-import { FaCopy, FaPen, FaRotateRight, FaChartLine, FaXmark, FaArrowUp, FaBoxesStacked, FaCartShopping, FaFileLines, FaPlus, FaStop, FaClock } from "react-icons/fa6";
+import { FaCopy, FaPen, FaRotateRight, FaChartLine, FaXmark, FaArrowUp, FaBoxesStacked, FaCartShopping, FaFileLines, FaPlus, FaStop, FaClock, FaPaperclip, FaTrash } from "react-icons/fa6";
 
 import { InventoryImportReview } from "../components/InventoryImportReview";
 import { AgentActivity } from "../components/AgentActivity";
 import { PurchaseRecommendation } from "../components/PurchaseRecommendation";
 import { SourceList } from "../components/SourceList";
-import { streamQuestion } from "../services/api";
+import { importDocument, streamQuestion } from "../services/api";
 import type { ChatProgress, ChatResponse, Passage, TraceEntry } from "../types/api";
 
 const examples = [
@@ -75,11 +75,14 @@ export function AssistantPage({ openSource, initialImportId }: { openSource: (so
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [conversationId, setConversationId] = useState<string>(() => crypto.randomUUID());
   const [history, setHistory] = useState<ConversationRecord[]>(() => loadConversationHistory());
+  const [editingHistoryId, setEditingHistoryId] = useState<string>();
+  const [editingHistoryTitle, setEditingHistoryTitle] = useState("");
   const [pending, setPending] = useState(false);
   const [steps, setSteps] = useState<TraceEntry[]>([]);
   const [stage, setStage] = useState("");
   const conversation = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const attachment = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const follow = useRef(true);
   const latest = exchanges.at(-1);
@@ -105,6 +108,35 @@ export function AssistantPage({ openSource, initialImportId }: { openSource: (so
     if (pending) return;
     if (exchanges.length) saveConversation(exchanges);
     setConversationId(record.id); setExchanges(record.exchanges); setQuestion(""); setSteps([]); setSelectedExchange(undefined);
+  }
+
+  function startRename(record: ConversationRecord) {
+    setEditingHistoryId(record.id);
+    setEditingHistoryTitle(record.title);
+  }
+
+  function finishRename(record: ConversationRecord, cancel = false) {
+    if (cancel) { setEditingHistoryId(undefined); return; }
+    const clean = editingHistoryTitle.trim();
+    if (!clean || clean === record.title) { setEditingHistoryId(undefined); return; }
+    setHistory(previous => {
+      const next = previous.map(item => item.id === record.id ? { ...item, title: clean, updatedAt: new Date().toISOString() } : item);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+      return next;
+    });
+    setEditingHistoryId(undefined);
+  }
+
+  function deleteConversation(record: ConversationRecord) {
+    if (!window.confirm(`Supprimer la conversation « ${record.title} » ?`)) return;
+    setHistory(previous => {
+      const next = previous.filter(item => item.id !== record.id);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+      return next;
+    });
+    if (record.id === conversationId) {
+      setConversationId(crypto.randomUUID()); setExchanges([]); setQuestion(""); setSteps([]);
+    }
   }
 
   useEffect(() => () => active.current?.abort(), []);
@@ -191,15 +223,32 @@ export function AssistantPage({ openSource, initialImportId }: { openSource: (so
     void submit(question);
   }
 
+  async function attachDocument(file: File) {
+    setCopyNotice("Import du document en cours…");
+    try {
+      const document = await importDocument(file);
+      setImportId(document.id);
+      setCopyNotice(`Document « ${document.title} » importé. Lancez son indexation dans Documents.`);
+    } catch (error) {
+      setCopyNotice(error instanceof Error ? error.message : "Impossible d’importer le document.");
+    }
+  }
+
   return (
     <div className="assistant-layout">
       <aside className="conversation-history" aria-label="Historique des conversations">
         <div className="history-heading"><div><span className="eyebrow">Mémoire de travail</span><h2>Conversations</h2></div><FaClock /></div>
         <button type="button" className="history-new" onClick={newConversation} disabled={pending}><FaPlus /> Nouvelle discussion</button>
         {history.length === 0 ? <p className="history-empty">Vos conversations apparaîtront ici et resteront consultables.</p> : <div className="history-list">
-          {history.map(record => <button type="button" key={record.id} className={`history-item${record.id === conversationId ? " active" : ""}`} onClick={() => openConversation(record)}>
-            <strong>{record.title || "Nouvelle conversation"}</strong><small>{new Date(record.updatedAt).toLocaleDateString("fr-FR")} · {record.exchanges.length} échange{record.exchanges.length > 1 ? "s" : ""}</small>
-          </button>)}
+          {history.map(record => <div className={`history-row${record.id === conversationId ? " active" : ""}`} key={record.id}>
+            <button type="button" className="history-item" onClick={() => openConversation(record)}>
+              {editingHistoryId === record.id ? <input className="history-rename-input" autoFocus value={editingHistoryTitle} aria-label="Nouveau nom de la conversation"
+                onChange={event => setEditingHistoryTitle(event.target.value)} onBlur={() => finishRename(record)} onKeyDown={event => { if (event.key === "Enter") finishRename(record); if (event.key === "Escape") finishRename(record, true); }} />
+                : <strong>{record.title || "Nouvelle conversation"}</strong>}
+              <small>{new Date(record.updatedAt).toLocaleDateString("fr-FR")} · {record.exchanges.length} échange{record.exchanges.length > 1 ? "s" : ""}</small>
+            </button>
+            <div className="history-actions"><button type="button" title="Renommer" aria-label={`Renommer ${record.title}`} onClick={() => startRename(record)}><FaPen /></button><button type="button" title="Supprimer" aria-label={`Supprimer ${record.title}`} onClick={() => deleteConversation(record)}><FaTrash /></button></div>
+          </div>)}
         </div>}
         <small className="history-limit">20 conversations maximum · mémoire locale</small>
       </aside>
@@ -253,7 +302,7 @@ export function AssistantPage({ openSource, initialImportId }: { openSource: (so
                   <div className="message-actions">
                     <button type="button" className="text-action" onClick={() => void copyAnswer(exchange.response?.answer ?? exchange.draft)}><FaCopy /> Copier</button>
                     <button type="button" className="text-action" disabled={pending} onClick={() => void submit(exchange.question)}><FaRotateRight /> Réessayer</button>
-                    {exchange.response && <button type="button" className="text-action" onClick={() => { setSelectedExchange(index); setActivityOpen(true); }}><FaChartLine /> Voir les étapes</button>}
+                    {exchange.response && exchange.response.sources.length > 0 && <button type="button" className="text-action" onClick={() => { setSelectedExchange(index); setActivityOpen(true); }}><FaChartLine /> Voir les sources</button>}
                   </div>
                 </>}
                 {exchange.stopped && <p className="notice muted" role="status">Génération arrêtée{exchange.draft ? " · réponse partielle" : ""}.</p>}
@@ -262,12 +311,16 @@ export function AssistantPage({ openSource, initialImportId }: { openSource: (so
                 </div>}
               </article>
             ))}
-            {pending && !latest?.draft && <p className="pending-state" role="status"><span aria-hidden="true" />{stage}…</p>}
+            {pending && <div className="typing-indicator" role="status" aria-label={stage}>
+              <span className="typing-avatar">✦</span><div><small>{stage}</small><span className="typing-dots"><i /><i /><i /></span></div>
+            </div>}
           </div>
           )}
           <div className="composer-caption"><span>{pending ? stage : "Posez une question sur vos documents ou votre stock"}</span><small>Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne</small></div>
           <form className="composer" onSubmit={onSubmit}>
           <label className="visually-hidden" htmlFor="question">Votre question</label>
+          <button className="composer-icon-button" type="button" title="Joindre un document" aria-label="Joindre un document" disabled={pending} onClick={() => attachment.current?.click()}><FaPaperclip /></button>
+          <input ref={attachment} className="visually-hidden" type="file" accept=".pdf,.docx,.pptx,.xls,.xlsx,.csv,.md,.txt" onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file) void attachDocument(file); }} />
           <textarea ref={field} id="question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={2000}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -283,7 +336,6 @@ export function AssistantPage({ openSource, initialImportId }: { openSource: (so
         </section>
         <p className="copy-notice" role="status">{copyNotice}</p>
       </main>
-      <div className="desktop-activity"><AgentActivity response={latest?.response} pending={pending} steps={steps} stage={stage} /></div>
       {activityOpen && <dialog id="activity-dialog" className="activity-dialog" onCancel={() => setActivityOpen(false)}>
         <button type="button" className="secondary-button dialog-close" onClick={() => setActivityOpen(false)}><FaXmark /> Fermer</button>
         <AgentActivity id="activity-detail" response={selectedExchange === undefined ? latest?.response : exchanges[selectedExchange]?.response}

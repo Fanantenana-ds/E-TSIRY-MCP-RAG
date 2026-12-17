@@ -17,7 +17,11 @@ export function InventoryImportReview({ documentId, onClose }: { documentId: str
   async function confirm() {
     if (!preview) return;
     setBusy(true); setError("");
-    try { await confirmInventoryImport(preview); setDone(true); }
+    try {
+      await confirmInventoryImport(preview);
+      window.dispatchEvent(new CustomEvent("tahiry-inventory-updated"));
+      setDone(true);
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Échec de la validation."); }
     finally { setBusy(false); }
   }

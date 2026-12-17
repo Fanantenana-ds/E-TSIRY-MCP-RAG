@@ -13,14 +13,21 @@ export function InventoryPage() {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   useEffect(() => {
-    const controller = new AbortController();
-    loadProducts(controller.signal).then((items) => {
-      setProducts(items);
-      setStatus("ready");
-    }).catch(() => {
-      if (!controller.signal.aborted) setStatus("error");
-    });
-  return () => controller.abort();
+    let controller: AbortController | undefined;
+    const refresh = () => {
+      controller?.abort();
+      controller = new AbortController();
+      setStatus("loading");
+      loadProducts(controller.signal).then((items) => {
+        setProducts(items);
+        setStatus("ready");
+      }).catch(() => {
+        if (!controller?.signal.aborted) setStatus("error");
+      });
+    };
+    refresh();
+    window.addEventListener("tahiry-inventory-updated", refresh);
+    return () => { controller?.abort(); window.removeEventListener("tahiry-inventory-updated", refresh); };
   }, []);
 
   useEffect(() => {

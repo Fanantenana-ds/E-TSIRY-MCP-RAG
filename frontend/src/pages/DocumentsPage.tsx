@@ -3,6 +3,18 @@ import { FaArrowsRotate, FaFileArrowUp, FaFileLines, FaMagnifyingGlass, FaDownlo
 import { deleteDocument, loadIndexProgress, importDocument, loadDocumentIndex, loadDocuments, rebuildDocumentIndex } from "../services/api";
 import type { Document, IndexStatus, Passage } from "../types/api";
 
+function renderPassageContent(text: string) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const matches = lines.map(line => line.match(/^Ligne\s+(\d+)\s*:\s*(.*)$/i)).filter(Boolean) as RegExpMatchArray[];
+  if (matches.length >= 2) {
+    const rows = matches.map(match => match[2].split("|").map(cell => cell.trim()));
+    const headers = rows[0];
+    const body = rows.slice(1).filter(row => row.length === headers.length);
+    if (headers.length > 1 && body.length) return <div className="extracted-table-wrap"><table className="extracted-table"><thead><tr>{headers.map((header, index) => <th key={index}>{header}</th>)}</tr></thead><tbody>{body.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, index) => <td key={index}>{cell}</td>)}</tr>)}</tbody></table></div>;
+  }
+  return <p>{text}</p>;
+}
+
 export function DocumentsPage({ selected, onBackToAssistant }: { selected?: Passage; onBackToAssistant: () => void }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
@@ -189,7 +201,7 @@ export function DocumentsPage({ selected, onBackToAssistant }: { selected?: Pass
             {active.passages.map((passage) => (
               <section id={passage.id} tabIndex={-1} className={highlight?.id === passage.id ? "passage selected" : "passage"} key={passage.id}>
                 {highlight?.id === passage.id && <span className="cited-label">Passage cité dans la réponse</span>}
-                <h3>{passage.section}</h3><p>{passage.text}</p>
+                <h3>{passage.section}</h3>{renderPassageContent(passage.text)}
               </section>
             ))}
         </article>

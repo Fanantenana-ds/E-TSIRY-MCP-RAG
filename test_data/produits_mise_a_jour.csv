@@ -1,0 +1,4 @@
+sku;name;available;alert_threshold;target_stock;incoming;unit_price_ariary
+HDMI-02;Câble HDMI;18;20;80;10;15000
+MOUSE-01;Souris USB;22;15;50;5;25000
+SSD-512;SSD 512 Go;14;10;30;0;150000
