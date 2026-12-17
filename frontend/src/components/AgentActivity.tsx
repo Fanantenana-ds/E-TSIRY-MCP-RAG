@@ -1,19 +1,20 @@
 import type { ChatResponse, TraceEntry } from "../types/api";
 
 const labels: Record<string, string> = {
-  search_policies: "Recherche dans les procédures",
+  search_policies: "Recherche documentaire",
   get_product_stock: "Lecture de l’inventaire",
   calculate_order: "Calcul du coût et des quantités",
 };
 
 const routes = {
-  RAG: { title: "Documents consultés", detail: "L’assistant a recherché des règles dans les procédures internes.", label: "RAG" },
+  RAG: { title: "Documents consultés", detail: "L’assistant a recherché des passages dans les documents indexés.", label: "RAG" },
   MCP: { title: "Outils utilisés", detail: "L’assistant a interrogé l’inventaire ou exécuté un calcul.", label: "MCP" },
   HYBRIDE: { title: "Documents et outils utilisés", detail: "L’assistant a combiné les procédures avec des données ou des calculs.", label: "RAG + MCP" },
   AUCUN: { title: "Aucune donnée vérifiée", detail: "La réponse précise les informations manquantes.", label: null },
 };
 
-export function AgentActivity({ response, pending, steps, stage }: {
+export function AgentActivity({ response, pending, steps, stage, id = "activity" }: {
+  id?: string;
   response?: ChatResponse;
   pending: boolean;
   steps: TraceEntry[];
@@ -22,10 +23,10 @@ export function AgentActivity({ response, pending, steps, stage }: {
   const route = response ? routes[response.route] : undefined;
   const calls = response?.calls ?? steps;
   return (
-    <aside className="activity" id="activity" aria-labelledby="activity-title" tabIndex={-1}>
+    <aside className="activity" id={id} aria-labelledby={`${id}-title`} tabIndex={-1}>
       <div className="activity-heading">
         <span className="activity-icon" aria-hidden="true">≋</span>
-        <h2 id="activity-title">Parcours de la réponse</h2>
+        <h2 id={`${id}-title`}>Parcours de la réponse</h2>
       </div>
       {pending && <p className="activity-live" role="status"><span aria-hidden="true" />{stage}</p>}
       {!pending && !response && !calls.length && (

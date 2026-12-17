@@ -1,5 +1,7 @@
 import asyncio
 from types import SimpleNamespace
+import httpx
+from openai import BadRequestError
 
 from fastapi.testclient import TestClient
 
@@ -72,18 +74,26 @@ def test_synthese_transmise_progressivement():
     asyncio.run(verifier())
 
 
-def test_le_modele_sans_preuve_ne_peut_pas_affirmer_un_stock():
+def test_le_modele_sans_preuve_ne_peut_pas_affirmer_un_stock(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "tfidf")
     async def list_tools():
         return SimpleNamespace(tools=[])
 
     async def create(**options):
-        assert options["tool_choice"] == "required"
+        assert options["tool_choice"] == "auto"
+        if len(options["messages"]) == 2:
+            raise BadRequestError(
+                "Tool choice is required, but model did not call a tool",
+                response=httpx.Response(400, request=httpx.Request("POST", "https://example.test")),
+                body={"code": "tool_use_failed"},
+            )
         return SimpleNamespace(choices=[SimpleNamespace(
             message=SimpleNamespace(content="Il reste 999 SSD.", tool_calls=None),
         )])
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     response = asyncio.run(orchestrator.answer("Combien de SSD ?", "test", client,
-                                               SimpleNamespace(list_tools=list_tools), {}))
-    assert response["route"] == "AUCUN"
+                                               SimpleNamespace(list_tools=list_tools),
+                                               {"mode": "tfidf", "idf": {}, "passages": []}))
+    assert response["calls"][0]["tool"] == "search_policies"
     assert "999" not in response["answer"]

@@ -39,7 +39,15 @@ Consulter le [guide du serveur](mcp_server/README.md) pour le lancement et le di
 
 ## Corpus et routage
 
-L’ingestion découpe les fichiers Markdown par article et conserve leur référence. Le backend persiste les vecteurs dans un index JSON local et recherche les trois extraits les plus proches au-dessus du seuil de similarité cosinus. TF-IDF fonctionne sans téléchargement de modèle. Pour activer la variante sémantique multilingue, installer `requirements-semantic.txt`, définir `TAHIRY_EMBEDDINGS=e5` et reconstruire l’index. Le premier chargement d’E5 nécessite le téléchargement du modèle.
+L’ingestion découpe les fichiers Markdown par article et conserve leur référence. Le backend persiste les vecteurs dans une collection ChromaDB locale et recherche les extraits les plus proches au-dessus du seuil de similarité cosinus. Le manifeste conserve les métadonnées et les références de citation. Un fallback JSON permet une installation progressive lorsque ChromaDB n’est pas encore installé. TF-IDF fonctionne sans téléchargement de modèle. Pour activer la variante sémantique multilingue, installer `requirements-semantic.txt`, définir `TAHIRY_EMBEDDINGS=e5` et reconstruire l’index. Le premier chargement d’E5 nécessite le téléchargement du modèle.
+
+La page **Documents** accepte les fichiers PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xls`, `.xlsx`), CSV, Markdown et TXT. La taille maximale est de **10 Mo par fichier**. Cliquer sur **Indexer les documents** après l’import pour publier le nouvel index. Le texte extrait rejoint le corpus partagé de démonstration dans `.cache/documents/`. La page indique l’état de chaque document et le nombre de passages indexés.
+
+Les citations conservent le fichier et son repère : page PDF, section Word, diapositive ou feuille et lignes. Les longs extraits sont découpés en blocs d’environ 400 tokens estimés, avec 60 unités de chevauchement, à l’intérieur du même repère. Les PDF scannés doivent être préparés par OCR. Les feuilles Excel visibles utilisent les valeurs enregistrées.
+
+Pour Voyage AI, définir `EMBEDDING_PROVIDER=voyage`. Cette variable est prioritaire sur `TAHIRY_EMBEDDINGS`. Renseigner les deux modèles Voyage avec le même nom, puis reconstruire l’index dans **Documents**. Le profil `soutenance` sélectionne `VOYAGE_API_KEY_SOUTENANCE`; le profil `dev` utilise `VOYAGE_API_KEY`. Les vecteurs existants sont réutilisés quand le modèle et le passage sont identiques. Les lots tiennent compte de `VOYAGE_RPM` et `VOYAGE_TPM`. `RAG_TOP_K` et `RAG_MIN_SCORE` règlent la recherche Voyage, tandis que `RAG_CHUNK_SIZE` et `RAG_CHUNK_OVERLAP` règlent le découpage des nouveaux imports.
+
+En mode Voyage, les passages à vectoriser et les recherches sont envoyés à Voyage AI. Le paramètre de rétention est géré depuis le [compte Voyage](https://docs.voyageai.com/docs/faq); la variable locale `VOYAGE_OPT_OUT` ne modifie pas ce réglage.
 
 L’orchestrateur présente au LLM les outils MCP découverts et la recherche RAG, puis exécute les appels proposés. La trace du frontend indique les canaux réellement utilisés. Voir [l’architecture](docs/architecture.md) et les [scénarios de démonstration](docs/demo.md).
 

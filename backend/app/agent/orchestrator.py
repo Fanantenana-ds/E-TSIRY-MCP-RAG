@@ -8,7 +8,8 @@ import re
 from time import perf_counter
 
 from mcp.shared.exceptions import McpError
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
+from openai.types.chat import ChatCompletionMessage
 
 from ..config import model_settings
 from ..mcp_client.client import open_tools
@@ -71,12 +72,27 @@ async def answer(question, model, llm, session, index, emit: Emit | None = None)
     evidence = []
     calculation = None
     response_text = "La limite d’appels d’outils a été atteinte. Reformulez la demande."
-    for turn in range(MAX_ROUNDS):
-        completion = await llm.chat.completions.create(
-            model=model, messages=messages, tools=schemas, tool_choice="required" if turn == 0 else "auto",
-        )
-        message = completion.choices[0].message
-        if not message.tool_calls:
+    rag_error = None
+    for _ in range(MAX_ROUNDS):
+        try:
+            completion = await llm.chat.completions.create(
+                model=model, messages=messages, tools=schemas, tool_choice="auto",
+            )
+            message = completion.choices[0].message
+        except BadRequestError as error:
+            if error.code != "tool_use_failed" and "tool_use_failed" not in str(error):
+                raise
+            message = ChatCompletionMessage(role="assistant")
+        if not message.tool_calls and not calls:
+            # Le document peut être disponible même si le modèle ne choisit aucun outil.
+            message = ChatCompletionMessage.model_validate({
+                "role": "assistant",
+                "tool_calls": [{
+                    "id": "call_tahiry_search", "type": "function",
+                    "function": {"name": RAG_NAME, "arguments": json.dumps({"query": question[:500]})},
+                }],
+            })
+        elif not message.tool_calls:
             response_text = message.content or "Le modèle n’a pas renvoyé de réponse exploitable."
             break
         if len(calls) + len(message.tool_calls) > MAX_CALLS:
@@ -96,9 +112,11 @@ async def answer(question, model, llm, session, index, emit: Emit | None = None)
                     raise ValueError("Les arguments doivent être un objet JSON.")
                 arguments = raw_arguments
                 result = await dispatch(name, arguments, session, names, index)
-            except (ValueError, McpError, TimeoutError):
+            except (ValueError, McpError, TimeoutError) as error:
                 LOGGER.info("Échec de l’appel de l’outil %s", name, exc_info=True)
                 result = {"error": "Appel indisponible ou paramètres invalides."}
+                if name == RAG_NAME and isinstance(error, ValueError):
+                    rag_error = str(error)
             passages = result.get("passages", [])
             sources.update({passage["id"]: passage for passage in passages})
             if not result.get("error") and (name != RAG_NAME or passages):
@@ -119,7 +137,7 @@ async def answer(question, model, llm, session, index, emit: Emit | None = None)
                              "content": json.dumps(result, ensure_ascii=False)})
 
     if not evidence:
-        response_text = NO_EVIDENCE
+        response_text = rag_error or NO_EVIDENCE
     elif emit:
         response_text = await stream_synthesis(question, model, llm, evidence, emit)
         if not response_text.strip():

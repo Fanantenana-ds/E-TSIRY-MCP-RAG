@@ -23,6 +23,15 @@ function Workspace({ onSignOut }: { onSignOut: () => Promise<void> }) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [pendingImportId, setPendingImportId] = useState<string>();
+
+  useEffect(() => {
+    function navigate(event: Event) { setPage((event as CustomEvent<Page>).detail); }
+    function openImport(event: Event) { setPendingImportId((event as CustomEvent<string>).detail); setPage("assistant"); }
+    window.addEventListener("tahiry-navigate", navigate);
+    window.addEventListener("tahiry-import", openImport);
+    return () => { window.removeEventListener("tahiry-navigate", navigate); window.removeEventListener("tahiry-import", openImport); };
+  }, []);
 
   function openSource(source: Passage) {
     setSelected(source);
@@ -32,11 +41,7 @@ function Workspace({ onSignOut }: { onSignOut: () => Promise<void> }) {
   function openActivity() {
     setSelected(undefined);
     setPage("assistant");
-    requestAnimationFrame(() => {
-      const activity = document.getElementById("activity");
-      activity?.focus({ preventScroll: true });
-      activity?.scrollIntoView({ block: "nearest" });
-    });
+    window.dispatchEvent(new Event("tahiry-activity"));
   }
 
   async function signOut() {
@@ -103,7 +108,7 @@ function Workspace({ onSignOut }: { onSignOut: () => Promise<void> }) {
             </button>
           </div>
         </header>
-        <div hidden={page !== "assistant"}><AssistantPage openSource={openSource} /></div>
+        <div hidden={page !== "assistant"}><AssistantPage openSource={openSource} initialImportId={pendingImportId} /></div>
         {page === "inventory" && <InventoryPage />}
         {page === "documents" && <DocumentsPage selected={selected} onBackToAssistant={() => setPage("assistant")} />}
       </div>

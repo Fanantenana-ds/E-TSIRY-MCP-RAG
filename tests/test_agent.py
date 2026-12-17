@@ -27,7 +27,8 @@ def outil(name, arguments):
 @pytest.mark.parametrize("streaming", [False, True])
 def test_agent_hybride_avec_mcp_reel(tmp_path, monkeypatch, streaming):
     monkeypatch.setenv("TAHIRY_STOCK_DB", str(tmp_path / "test.sqlite3"))
-    monkeypatch.setenv("TAHIRY_EMBEDDINGS", "tfidf")
+    monkeypatch.setenv("TAHIRY_DOCUMENTS_DIR", str(tmp_path / "documents"))
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "tfidf")
     monkeypatch.setattr(vector_store, "INDEX_PATH", tmp_path / "index.json")
     ingestion.build_index()
     index = vector_store.load_index()
@@ -60,7 +61,7 @@ def test_agent_hybride_avec_mcp_reel(tmp_path, monkeypatch, streaming):
             "search_policies", "get_product_stock", "calculate_order",
         }
         previous = [message for message in messages if message["role"] == "tool"]
-        assert tool_choice == ("auto" if previous else "required")
+        assert tool_choice == "auto"
         if not previous:
             message = outil("search_policies", {"query": "Approbation préalable de la direction"})
         elif len(previous) == 1:
@@ -113,6 +114,7 @@ def test_routes_simples():
 def test_contrats_http(tmp_path, monkeypatch):
     monkeypatch.setenv("TAHIRY_STOCK_DB", str(tmp_path / "test.sqlite3"))
     monkeypatch.setenv("TAHIRY_AUTH_DB", str(tmp_path / "auth.sqlite3"))
+    monkeypatch.setenv("TAHIRY_DOCUMENTS_DIR", str(tmp_path / "documents"))
     with TestClient(app) as client:
         assert client.get("/health").json()["status"] == "ok"
         save_user("recette", "exemple-test-uniquement")

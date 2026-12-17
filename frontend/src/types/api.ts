@@ -12,6 +12,12 @@ export interface Document {
   passages: Passage[];
 }
 
+export interface IndexStatus {
+  indexed_passages: number;
+  updated_at: string | null;
+  documents: Record<string, boolean>;
+}
+
 export interface Product {
   sku: string;
   name: string;

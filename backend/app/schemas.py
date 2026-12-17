@@ -31,6 +31,12 @@ class Document(BaseModel):
     passages: list[Passage]
 
 
+class IndexStatus(BaseModel):
+    indexed_passages: int
+    updated_at: str | None
+    documents: dict[str, bool]
+
+
 class Product(BaseModel):
     sku: str
     name: str

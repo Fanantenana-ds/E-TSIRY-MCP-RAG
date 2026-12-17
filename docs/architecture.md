@@ -7,7 +7,7 @@ flowchart LR
     Agent <-->|Appels d’outils| LLM[LLM distant]
     Agent --> RAG[Recherche documentaire]
     RAG --> Index[Index vectoriel local]
-    Corpus[Corpus Markdown] -->|Ingestion par article| Index
+    Corpus[Corpus et imports multiformats] -->|Extraction et découpage par repère| Index
     Agent --> Client[Client MCP]
     Client <-->|stdio| Serveur[Serveur FastMCP]
     Serveur --> DB[(Inventaire SQLite)]

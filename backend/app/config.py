@@ -10,9 +10,9 @@ load_dotenv(PROJECT_DIRECTORY / ".env")
 
 
 def embeddings_backend() -> str:
-    mode = os.getenv("TAHIRY_EMBEDDINGS", "tfidf").strip().lower()
-    if mode not in {"tfidf", "e5"}:
-        raise ValueError("TAHIRY_EMBEDDINGS doit valoir tfidf ou e5.")
+    mode = (os.getenv("EMBEDDING_PROVIDER") or os.getenv("TAHIRY_EMBEDDINGS", "tfidf")).strip().lower()
+    if mode not in {"tfidf", "e5", "voyage"}:
+        raise ValueError("Le fournisseur d’embeddings doit valoir tfidf, e5 ou voyage.")
     return mode
 
 

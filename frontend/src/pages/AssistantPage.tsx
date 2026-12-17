@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Markdown from "react-markdown";
-import { FaArrowUp, FaBoxesStacked, FaCartShopping, FaFileLines, FaPlus, FaStop } from "react-icons/fa6";
+import { FaCopy, FaPen, FaRotateRight, FaChartLine, FaXmark, FaArrowUp, FaBoxesStacked, FaCartShopping, FaFileLines, FaPlus, FaStop, FaClock } from "react-icons/fa6";
 
+import { InventoryImportReview } from "../components/InventoryImportReview";
 import { AgentActivity } from "../components/AgentActivity";
 import { PurchaseRecommendation } from "../components/PurchaseRecommendation";
 import { SourceList } from "../components/SourceList";
@@ -21,6 +22,22 @@ interface Exchange {
   draft: string;
   error?: string;
   stopped?: boolean;
+}
+
+interface ConversationRecord {
+  id: string;
+  title: string;
+  exchanges: Exchange[];
+  updatedAt: string;
+}
+
+const HISTORY_KEY = "tahiry-ai-conversations-v1";
+
+function loadConversationHistory(): ConversationRecord[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+    return Array.isArray(value) ? value.filter(item => item && typeof item.id === "string" && Array.isArray(item.exchanges)) : [];
+  } catch { return []; }
 }
 
 function AnswerText({ answer, passages = [], openSource }: {
@@ -49,9 +66,15 @@ function AnswerText({ answer, passages = [], openSource }: {
   );
 }
 
-export function AssistantPage({ openSource }: { openSource: (source: Passage) => void }) {
+export function AssistantPage({ openSource, initialImportId }: { openSource: (source: Passage) => void; initialImportId?: string }) {
+  const [importId, setImportId] = useState<string>();
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [selectedExchange, setSelectedExchange] = useState<number>();
+  const [copyNotice, setCopyNotice] = useState("");
   const [question, setQuestion] = useState("");
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
+  const [conversationId, setConversationId] = useState<string>(() => crypto.randomUUID());
+  const [history, setHistory] = useState<ConversationRecord[]>(() => loadConversationHistory());
   const [pending, setPending] = useState(false);
   const [steps, setSteps] = useState<TraceEntry[]>([]);
   const [stage, setStage] = useState("");
@@ -61,12 +84,60 @@ export function AssistantPage({ openSource }: { openSource: (source: Passage) =>
   const follow = useRef(true);
   const latest = exchanges.at(-1);
 
+  function saveConversation(nextExchanges: Exchange[], id = conversationId) {
+    if (!nextExchanges.length) return;
+    const firstQuestion = nextExchanges[0].question;
+    const record: ConversationRecord = { id, title: firstQuestion.slice(0, 72), exchanges: nextExchanges, updatedAt: new Date().toISOString() };
+    setHistory(previous => {
+      const next = [record, ...previous.filter(item => item.id !== id)].slice(0, 20);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  function newConversation() {
+    if (exchanges.length) saveConversation(exchanges);
+    setConversationId(crypto.randomUUID());
+    setExchanges([]); setQuestion(""); setSteps([]); setSelectedExchange(undefined); field.current?.focus();
+  }
+
+  function openConversation(record: ConversationRecord) {
+    if (pending) return;
+    if (exchanges.length) saveConversation(exchanges);
+    setConversationId(record.id); setExchanges(record.exchanges); setQuestion(""); setSteps([]); setSelectedExchange(undefined);
+  }
+
   useEffect(() => () => active.current?.abort(), []);
+  useEffect(() => {
+    function showActivity() { setActivityOpen(true); }
+    function review(event: Event) { setImportId((event as CustomEvent<string>).detail); }
+    window.addEventListener("tahiry-activity", showActivity);
+    window.addEventListener("tahiry-import", review);
+    return () => { window.removeEventListener("tahiry-activity", showActivity); window.removeEventListener("tahiry-import", review); };
+  }, []);
+  useEffect(() => { if (initialImportId) setImportId(initialImportId); }, [initialImportId]);
+  async function copyAnswer(text: string) {
+    try { await navigator.clipboard.writeText(text); setCopyNotice("Réponse copiée."); }
+    catch { setCopyNotice("Copie indisponible. Sélectionnez le texte pour le copier."); }
+  }
+  useEffect(() => {
+    if (!activityOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = document.querySelector<HTMLDialogElement>("#activity-dialog");
+    dialog?.showModal();
+    return () => { dialog?.close(); previous?.focus(); };
+  }, [activityOpen]);
 
   useLayoutEffect(() => {
     const log = conversation.current;
     if (log && follow.current) log.scrollTop = log.scrollHeight;
   }, [exchanges, pending, stage]);
+
+  useEffect(() => {
+    if (!pending && exchanges.length) saveConversation(exchanges);
+    // La discussion est persistée après chaque réponse complète ou arrêtée.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending]);
 
   function applyProgress(progress: ChatProgress) {
     if (progress.event === "stage") setStage(progress.data.label);
@@ -95,11 +166,16 @@ export function AssistantPage({ openSource }: { openSource: (source: Passage) =>
     setPending(true);
     setStage("Recherche des informations utiles");
     setSteps([]);
+    setSelectedExchange(undefined);
     setQuestion("");
     setExchanges((history) => [...history, { question: clean, draft: "" }]);
     try {
       const response = await streamQuestion(clean, applyProgress, controller.signal);
-      setExchanges((history) => [...history.slice(0, -1), { question: clean, draft: "", response }]);
+      setExchanges((previous) => {
+        const next = [...previous.slice(0, -1), { question: clean, draft: "", response }];
+        saveConversation(next);
+        return next;
+      });
     } catch (error) {
       setExchanges((history) => history.map((item, index) => index !== history.length - 1 ? item
         : controller.signal.aborted ? { ...item, stopped: true }
@@ -117,18 +193,28 @@ export function AssistantPage({ openSource }: { openSource: (source: Passage) =>
 
   return (
     <div className="assistant-layout">
+      <aside className="conversation-history" aria-label="Historique des conversations">
+        <div className="history-heading"><div><span className="eyebrow">Mémoire de travail</span><h2>Conversations</h2></div><FaClock /></div>
+        <button type="button" className="history-new" onClick={newConversation} disabled={pending}><FaPlus /> Nouvelle discussion</button>
+        {history.length === 0 ? <p className="history-empty">Vos conversations apparaîtront ici et resteront consultables.</p> : <div className="history-list">
+          {history.map(record => <button type="button" key={record.id} className={`history-item${record.id === conversationId ? " active" : ""}`} onClick={() => openConversation(record)}>
+            <strong>{record.title || "Nouvelle conversation"}</strong><small>{new Date(record.updatedAt).toLocaleDateString("fr-FR")} · {record.exchanges.length} échange{record.exchanges.length > 1 ? "s" : ""}</small>
+          </button>)}
+        </div>}
+        <small className="history-limit">20 conversations maximum · mémoire locale</small>
+      </aside>
       <main className="assistant">
         <header className="assistant-heading">
           <div>
             <h1>Assistant d’achat</h1>
             <p>Vérifiez un stock, retrouvez une règle ou préparez un réapprovisionnement.</p>
           </div>
-          {exchanges.length > 0 && <button className="secondary-button" type="button" disabled={pending}
-            onClick={() => { setExchanges([]); setQuestion(""); setSteps([]); field.current?.focus(); }}><FaPlus aria-hidden="true" /> Nouvelle discussion</button>}
+          <button className="secondary-button" type="button" disabled={pending} onClick={newConversation}><FaPlus aria-hidden="true" /> Nouvelle discussion</button>
         </header>
+        {importId && <InventoryImportReview key={importId} documentId={importId} onClose={() => setImportId(undefined)} />}
         <section className="chat-panel" aria-label="Conversation avec Tahiry AI">
           <div className="chat-toolbar">
-            <strong>Conversation</strong>
+            <strong>Conversation</strong><button type="button" className="text-action" onClick={() => { setSelectedExchange(undefined); setActivityOpen(true); }}><FaChartLine /> Activité</button>
             <span className="chat-stream-label"><span aria-hidden="true" />{pending ? "Réponse en cours" : "Réponses en direct"}</span>
           </div>
           {exchanges.length === 0 ? (
@@ -154,7 +240,8 @@ export function AssistantPage({ openSource }: { openSource: (source: Passage) =>
           }}>
             {exchanges.map((exchange, index) => (
               <article className="exchange" key={index}>
-                <p className="question-bubble">{exchange.question}</p>
+                <div className="user-message"><span className="message-author">Vous</span><p className="question-bubble">{exchange.question}</p>
+                <button className="text-action" type="button" disabled={pending} onClick={() => { setQuestion(exchange.question); field.current?.focus(); }}> <FaPen /> Modifier la question</button></div>
                 {(exchange.response || exchange.draft) && <>
                   <div className="answer-label"><span aria-hidden="true">✦</span> Tahiry AI</div>
                   <div className={`answer${pending && index === exchanges.length - 1 ? " is-streaming" : ""}`}>
@@ -162,6 +249,11 @@ export function AssistantPage({ openSource }: { openSource: (source: Passage) =>
                     <AnswerText answer={exchange.response?.answer ?? exchange.draft}
                       passages={exchange.response?.sources} openSource={openSource} />
                     {exchange.response && <SourceList sources={exchange.response.sources} openSource={openSource} />}
+                  </div>
+                  <div className="message-actions">
+                    <button type="button" className="text-action" onClick={() => void copyAnswer(exchange.response?.answer ?? exchange.draft)}><FaCopy /> Copier</button>
+                    <button type="button" className="text-action" disabled={pending} onClick={() => void submit(exchange.question)}><FaRotateRight /> Réessayer</button>
+                    {exchange.response && <button type="button" className="text-action" onClick={() => { setSelectedExchange(index); setActivityOpen(true); }}><FaChartLine /> Voir les étapes</button>}
                   </div>
                 </>}
                 {exchange.stopped && <p className="notice muted" role="status">Génération arrêtée{exchange.draft ? " · réponse partielle" : ""}.</p>}
@@ -173,6 +265,7 @@ export function AssistantPage({ openSource }: { openSource: (source: Passage) =>
             {pending && !latest?.draft && <p className="pending-state" role="status"><span aria-hidden="true" />{stage}…</p>}
           </div>
           )}
+          <div className="composer-caption"><span>{pending ? stage : "Posez une question sur vos documents ou votre stock"}</span><small>Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne</small></div>
           <form className="composer" onSubmit={onSubmit}>
           <label className="visually-hidden" htmlFor="question">Votre question</label>
           <textarea ref={field} id="question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={2000}
@@ -188,9 +281,14 @@ export function AssistantPage({ openSource }: { openSource: (source: Passage) =>
             : <button className="primary-button" type="submit" disabled={!question.trim()}>Envoyer <FaArrowUp aria-hidden="true" /></button>}
           </form>
         </section>
-        {(latest?.response || steps.length > 0) && <a className="activity-link" href="#activity">Voir le parcours de la réponse ↓</a>}
+        <p className="copy-notice" role="status">{copyNotice}</p>
       </main>
-      <AgentActivity response={latest?.response} pending={pending} steps={steps} stage={stage} />
+      <div className="desktop-activity"><AgentActivity response={latest?.response} pending={pending} steps={steps} stage={stage} /></div>
+      {activityOpen && <dialog id="activity-dialog" className="activity-dialog" onCancel={() => setActivityOpen(false)}>
+        <button type="button" className="secondary-button dialog-close" onClick={() => setActivityOpen(false)}><FaXmark /> Fermer</button>
+        <AgentActivity id="activity-detail" response={selectedExchange === undefined ? latest?.response : exchanges[selectedExchange]?.response}
+          pending={selectedExchange === undefined && pending} steps={selectedExchange === undefined ? steps : []} stage={stage} />
+      </dialog>}
     </div>
   );
 }

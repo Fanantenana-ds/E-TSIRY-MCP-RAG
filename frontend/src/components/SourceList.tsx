@@ -7,7 +7,8 @@ export function SourceList({ sources, openSource }: { sources: Passage[]; openSo
       <h3>Sources</h3>
       {sources.map((source, index) => (
         <button key={source.id} type="button" onClick={() => openSource(source)}>
-          [{index + 1}] {source.section} <span aria-hidden="true">↗</span>
+          <span>[{index + 1}] {source.section} <span aria-hidden="true">↗</span></span>
+          <small>{source.file}</small>
         </button>
       ))}
     </section>

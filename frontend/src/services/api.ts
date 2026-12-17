@@ -1,4 +1,4 @@
-import type { ChatProgress, ChatResponse, Document, Product } from "../types/api";
+import type { ChatProgress, ChatResponse, Document, IndexStatus, Product } from "../types/api";
 
 export interface Account { username: string }
 export const sessionExpired = new EventTarget();
@@ -119,5 +119,45 @@ export function loadProducts(signal?: AbortSignal): Promise<Product[]> {
 
 export function loadDocuments(signal?: AbortSignal): Promise<Document[]> {
   return request("/api/documents", { signal });
+}
+
+export function loadDocumentIndex(signal?: AbortSignal): Promise<IndexStatus> {
+  return request("/api/documents/index", { signal });
+}
+
+export function rebuildDocumentIndex(): Promise<IndexStatus> {
+  return request("/api/documents/index", { method: "POST" });
+}
+
+export interface IndexProgress { running: boolean; percent: number; message: string }
+export function loadIndexProgress(): Promise<IndexProgress> {
+  return request("/api/documents/index/progress");
+}
+
+export interface ImportPreview {
+  document_id: string; filename: string; token: string; errors: string[];
+  columns: Record<string, Record<string, string>>;
+  rows: { product: Product; before: Product | null; source: string }[];
+}
+export function previewInventoryImport(id: string): Promise<ImportPreview> {
+  return request(`/api/products/import/${encodeURIComponent(id)}`);
+}
+export function confirmInventoryImport(preview: ImportPreview): Promise<{ updated: number }> {
+  return request(`/api/products/import/${encodeURIComponent(preview.document_id)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: preview.token }),
+  });
+}
+
+export function importDocument(file: File): Promise<Document> {
+  const query = new URLSearchParams({ filename: file.name });
+  return request(`/api/documents/import?${query}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+}
+
+export function deleteDocument(id: string): Promise<void> {
+  return request(`/api/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
